@@ -1,0 +1,174 @@
+// ═══════════════════════════════════════════════════════════
+// APEX TRADER — TradingView Pine Script Alert Templates
+// Copy these into TradingView → Pine Script editor
+// Then create alerts with webhook to your Railway URL
+// ═══════════════════════════════════════════════════════════
+
+// ─── ALERT MESSAGE (paste into TradingView alert message box) ───
+// Use this exact JSON in every alert you create:
+/*
+{
+  "secret": "apex2025",
+  "ticker": "{{ticker}}",
+  "action": "{{strategy.order.action}}",
+  "price": {{close}},
+  "volume": {{volume}},
+  "rsi": {{rsi(14)}},
+  "comment": "{{strategy.order.comment}}"
+}
+*/
+
+// ─── STRATEGY 1: RSI + VWAP Momentum ─────────────────────
+// Fires BUY when RSI crosses above 50 AND price is above VWAP
+// Fires SELL when RSI crosses below 50 AND price is below VWAP
+//@version=5
+strategy("APEX Momentum Signal", overlay=true, default_qty_type=strategy.percent_of_equity, default_qty_value=10)
+
+rsiLen   = input.int(14, "RSI Length")
+rsiOB    = input.int(70, "RSI Overbought")
+rsiOS    = input.int(30, "RSI Oversold")
+
+rsiVal   = ta.rsi(close, rsiLen)
+vwapVal  = ta.vwap(hlc3)
+
+// Entry conditions
+longEntry  = ta.crossover(rsiVal, 50) and close > vwapVal and volume > ta.sma(volume, 20)
+shortEntry = ta.crossunder(rsiVal, 50) and close < vwapVal and volume > ta.sma(volume, 20)
+
+// Exit conditions
+longExit   = ta.crossunder(rsiVal, 45) or close < vwapVal * 0.998
+shortExit  = ta.crossover(rsiVal, 55) or close > vwapVal * 1.002
+
+if longEntry
+    strategy.entry("Long", strategy.long, comment="RSI+VWAP Momentum BUY")
+if shortEntry
+    strategy.entry("Short", strategy.short, comment="RSI+VWAP Momentum SELL")
+if longExit
+    strategy.close("Long")
+if shortExit
+    strategy.close("Short")
+
+// Visual aids
+plot(vwapVal, "VWAP", color=color.yellow, linewidth=2)
+bgcolor(close > vwapVal ? color.new(color.green, 95) : color.new(color.red, 95))
+
+
+// ─── STRATEGY 2: Breakout with Volume Confirmation ────────
+// Fires when price breaks above recent high with 2x+ volume
+//@version=5
+strategy("APEX Breakout Signal", overlay=true)
+
+lookback = input.int(20, "Breakout Lookback")
+volMult  = input.float(1.5, "Volume Multiplier")
+
+highLevel = ta.highest(high, lookback)[1]
+lowLevel  = ta.lowest(low, lookback)[1]
+avgVol    = ta.sma(volume, 20)
+highVol   = volume >= avgVol * volMult
+
+breakoutUp   = ta.crossover(close, highLevel) and highVol
+breakoutDown = ta.crossunder(close, lowLevel) and highVol
+
+if breakoutUp
+    strategy.entry("Long", strategy.long, comment="Breakout BUY")
+if breakoutDown
+    strategy.entry("Short", strategy.short, comment="Breakout SELL")
+
+// Exit: 2% move or reversal
+if strategy.position_size > 0 and close < strategy.position_avg_price * 0.985
+    strategy.close("Long", comment="Stop")
+if strategy.position_size < 0 and close > strategy.position_avg_price * 1.015
+    strategy.close("Short", comment="Stop")
+
+plot(highLevel, "Recent High", color=color.green, style=plot.style_stepline)
+plot(lowLevel, "Recent Low", color=color.red, style=plot.style_stepline)
+
+
+// ─── STRATEGY 3: MACD + RSI Confluence ───────────────────
+// Fires when MACD crosses AND RSI confirms direction
+//@version=5
+strategy("APEX MACD+RSI Confluence", overlay=false)
+
+[macdLine, signalLine, histLine] = ta.macd(close, 12, 26, 9)
+rsiVal = ta.rsi(close, 14)
+
+macdBull = ta.crossover(macdLine, signalLine) and rsiVal > 45 and rsiVal < 70
+macdBear = ta.crossunder(macdLine, signalLine) and rsiVal < 55 and rsiVal > 30
+
+if macdBull
+    strategy.entry("Long", strategy.long, comment="MACD+RSI BUY")
+if macdBear
+    strategy.entry("Short", strategy.short, comment="MACD+RSI SELL")
+
+plot(macdLine, "MACD", color=color.blue)
+plot(signalLine, "Signal", color=color.orange)
+plot(histLine, "Histogram", style=plot.style_histogram,
+     color=histLine >= 0 ? color.new(color.green, 30) : color.new(color.red, 30))
+
+
+// ─── STRATEGY 4: Squeeze Momentum (LazyBear inspired) ────
+// Fires when momentum switches direction after a squeeze
+//@version=5
+strategy("APEX Squeeze Momentum", overlay=false)
+
+bbLen   = input.int(20, "BB Length")
+bbMult  = input.float(2.0, "BB Multiplier")
+kcLen   = input.int(20, "KC Length")
+kcMult  = input.float(1.5, "KC Multiplier")
+
+// Bollinger Bands
+basis = ta.sma(close, bbLen)
+dev   = bbMult * ta.stdev(close, bbLen)
+upperBB = basis + dev
+lowerBB = basis - dev
+
+// Keltner Channel
+maKC    = ta.ema(close, kcLen)
+rangeKC = ta.ema(ta.tr, kcLen)
+upperKC = maKC + rangeKC * kcMult
+lowerKC = maKC - rangeKC * kcMult
+
+// Squeeze: BB inside KC
+sqzOn  = lowerBB > lowerKC and upperBB < upperKC
+sqzOff = lowerBB < lowerKC and upperBB > upperKC
+
+// Momentum
+val = ta.linreg(close - math.avg(math.avg(ta.highest(high, kcLen), ta.lowest(low, kcLen)), ta.sma(close, kcLen)), kcLen, 0)
+
+bullSig = not sqzOn and val > 0 and val > val[1] and val[2] > val[1]
+bearSig = not sqzOn and val < 0 and val < val[1] and val[2] < val[1]
+
+if bullSig
+    strategy.entry("Long", strategy.long, comment="Squeeze BUY")
+if bearSig
+    strategy.entry("Short", strategy.short, comment="Squeeze SELL")
+
+plot(val, "Momentum", style=plot.style_histogram,
+     color=val > 0 ? (val > val[1] ? color.lime : color.green) : (val < val[1] ? color.red : color.maroon))
+bgcolor(sqzOn ? color.new(color.black, 80) : na)
+
+
+// ═══════════════════════════════════════════════════════════
+// HOW TO SET UP IN TRADINGVIEW:
+//
+// 1. Open TradingView → Pine Script editor (bottom panel)
+// 2. Paste one of the strategies above → "Add to chart"
+// 3. Click the alert icon (clock) → "Create alert"
+// 4. Set:
+//    - Condition: your strategy name → "Order fills" or "alert()" 
+//    - Alert actions: check "Webhook URL"
+//    - Webhook URL: https://YOUR-RAILWAY-URL.railway.app/webhook
+//    - Message: paste the JSON from the top of this file
+// 5. Click "Create"
+//
+// That's it — every signal fires directly to your server,
+// Claude reviews it with order flow + memory, and trades if confirmed.
+//
+// WEBHOOK URL FORMAT:
+// https://your-app-name.up.railway.app/webhook
+//
+// TEST YOUR WEBHOOK:
+// curl -X POST https://your-app.railway.app/webhook \
+//   -H "Content-Type: application/json" \
+//   -d '{"secret":"apex2025","ticker":"AAPL","action":"buy","price":185.50,"volume":1000000,"comment":"test"}'
+// ═══════════════════════════════════════════════════════════
